@@ -1,4 +1,4 @@
-<!-- TUTTOBON CON TE V4.45: codice IP e zoom a due dita -->
+<!-- TUTTOBON CON TE V4.46: codice IP e zoom a due dita -->
 <!-- TUTTOBON CON TE V4.23 REV2 | Rimosso solo messaggio di conferma vocale in chat; versione visibile 4.23; play audio evidenziato via CSS. Logica invio invariata. -->
 <!-- TUTTOBON CON TE V4.23 REV1 — Solo fix bolla TB: nessuna conferma automatica dopo messaggio assistenza; conferme ordini e resto invariati. -->
 <!-- TUTTOBON CON TE V4.23 — Risposta vocale assistenza: rimossa soltanto la dicitura con microfono "Messaggio vocale dell’amministratore"; titolo, player audio, data e ora invariati. -->
@@ -336,7 +336,7 @@ body.tb-offline-mode .bottom-nav [data-nav]:disabled{cursor:not-allowed;}
 <body>
 <main class="app" aria-label="Assistente TUTTOBON CON TE">
   <header class="topbar" aria-label="Menu impostazioni">
-    <div class="tb-back-version-wrap"><button class="top-action tb-back-main" id="backToMainAppBtn" type="button" aria-label="Torna" title="Torna">Torna <span aria-hidden="true">→</span></button><span class="tb-app-version" aria-label="Versione app 4.45">V4.45</span></div>
+    <div class="tb-back-version-wrap"><button class="top-action tb-back-main" id="backToMainAppBtn" type="button" aria-label="Torna" title="Torna">Torna <span aria-hidden="true">→</span></button><span class="tb-app-version" aria-label="Versione app 4.46">V4.46</span></div>
     <span id="tbNetworkBadge" class="tb-network-badge" role="status" aria-live="polite" title="Stato della connessione"><i></i><span>Connessione da verificare</span></span>
     <button class="top-action refresh-app-btn" id="refreshAppBtn" aria-label="Aggiorna buoni e sito" title="Aggiorna buoni e sito">↻</button>
     <button class="top-action" id="menuBtn" aria-label="Apri impostazioni" title="Impostazioni">☰</button>
@@ -1130,19 +1130,31 @@ const checkoutOriginal=document.getElementById('checkoutOriginal');
 const checkoutFileStatus=document.getElementById('checkoutFileStatus');
 const checkoutFilePreview=document.getElementById('checkoutFilePreview');
 let checkoutOriginalBlob=null,checkoutOriginalSelection=null,checkoutFileScale=1,checkoutFilePinch=null;
+function checkoutFileMidpoint(touches){
+  const bounds=checkoutFilePreview.getBoundingClientRect();
+  return {x:(touches[0].clientX+touches[1].clientX)/2-bounds.left,
+    y:(touches[0].clientY+touches[1].clientY)/2-bounds.top};
+}
 function checkoutFileFingerDistance(touches){
   return Math.hypot(touches[0].clientX-touches[1].clientX,touches[0].clientY-touches[1].clientY);
 }
 checkoutFilePreview.addEventListener('touchstart',event=>{
   if(event.touches.length!==2||!checkoutOriginalBlob)return;
   const distance=checkoutFileFingerDistance(event.touches);
-  if(distance)checkoutFilePinch={distance,start:checkoutFileScale};
+  if(!distance)return;
+  const point=checkoutFileMidpoint(event.touches);
+  checkoutFilePinch={distance,start:checkoutFileScale,
+    x:(checkoutFilePreview.scrollLeft+point.x)/checkoutFileScale,
+    y:(checkoutFilePreview.scrollTop+point.y)/checkoutFileScale};
 },{passive:true});
 checkoutFilePreview.addEventListener('touchmove',event=>{
   if(!checkoutFilePinch||event.touches.length!==2)return;
   if(event.cancelable)event.preventDefault();
   checkoutFileScale=Math.min(4,Math.max(1,checkoutFilePinch.start*checkoutFileFingerDistance(event.touches)/checkoutFilePinch.distance));
-  for(const page of checkoutFilePreview.children)page.style.width=Math.round(checkoutFileScale*100)+'%';
+  for(const page of checkoutFilePreview.children)page.style.width=(checkoutFileScale*100)+'%';
+  const point=checkoutFileMidpoint(event.touches);
+  checkoutFilePreview.scrollLeft=checkoutFilePinch.x*checkoutFileScale-point.x;
+  checkoutFilePreview.scrollTop=checkoutFilePinch.y*checkoutFileScale-point.y;
 },{passive:false});
 for(const type of ['touchend','touchcancel'])checkoutFilePreview.addEventListener(type,event=>{
   if(!checkoutFilePinch||event.touches.length>=2)return;
@@ -1280,10 +1292,13 @@ function tbPreloadOriginals(user,cards){
 async function showCheckoutAttachment(file,cachedBlob=null){
   if(!cachedBlob){checkoutOriginalBlob=null;checkoutOriginalSelection=null;checkoutFileScale=1;}
   const zoom=checkoutFileScale;
-  clearCheckoutFile();
+  if(!cachedBlob){
+    clearCheckoutFile();
+    checkoutFilePreview.scrollTo(0,0);
+  }else checkoutFileRequest++;
   const request=checkoutFileRequest,uid=gwAuth?.currentUser?.uid||liveUser?.uid;
   const current=()=>request===checkoutFileRequest&&checkoutOriginal.open&&(gwAuth?.currentUser?.uid||liveUser?.uid)===uid;
-  checkoutFileStatus.textContent='Apertura allegato…';
+  if(!cachedBlob)checkoutFileStatus.textContent='Apertura allegato…';
   let pdf;
   try{
     if(!uid)throw new Error('Accedi a TUTTOBON per visualizzare il file.');
@@ -1299,24 +1314,30 @@ async function showCheckoutAttachment(file,cachedBlob=null){
     if(!blob)throw new Error('Connettiti a Internet per aprire il file originale.');
     const mime=blob.type||file.type||'';
     if(!/^image\//i.test(mime)&&mime!=='application/pdf')throw new Error('Formato allegato non visualizzabile.');
-    checkoutFileUrl=URL.createObjectURL(blob);
+    if(!cachedBlob)checkoutFileUrl=URL.createObjectURL(blob);
     checkoutOriginalBlob=blob;checkoutOriginalSelection=file;
     if(mime==='application/pdf'){
       const reader=await checkoutLoadPdfReader();
       if(!current())return;
       pdf=await reader.getDocument({data:await blob.arrayBuffer(),...safePdfOptions}).promise;
+      const pages=document.createDocumentFragment();
       for(let n=1;n<=pdf.numPages&&current();n++){
         const page=await pdf.getPage(n);
         if(!current())return;
         const original=page.getViewport({scale:1});
-        const width=Math.max(160,checkoutFilePreview.clientWidth-8)*zoom;
+        const width=checkoutFilePreview.clientWidth*zoom;
         const scale=Math.min(width/original.width*Math.max(2,window.devicePixelRatio||1),Math.sqrt(12000000/(original.width*original.height)));
         const viewport=page.getViewport({scale});
         const canvas=document.createElement('canvas');
-        canvas.width=Math.ceil(viewport.width);canvas.height=Math.ceil(viewport.height);canvas.style.width=Math.round(width)+'px';
+        canvas.width=Math.ceil(viewport.width);canvas.height=Math.ceil(viewport.height);canvas.style.width=(zoom*100)+'%';
         canvas.setAttribute('aria-label','Pagina '+n);
-        checkoutFilePreview.appendChild(canvas);
+        if(cachedBlob)pages.appendChild(canvas);else checkoutFilePreview.appendChild(canvas);
         await page.render({canvas,canvasContext:canvas.getContext('2d'),viewport}).promise;
+      }
+      if(cachedBlob && current() && !checkoutFilePinch && checkoutFileScale===zoom){
+        const {scrollLeft,scrollTop}=checkoutFilePreview;
+        checkoutFilePreview.replaceChildren(pages);
+        checkoutFilePreview.scrollLeft=scrollLeft;checkoutFilePreview.scrollTop=scrollTop;
       }
     }else{
       const image=document.createElement('img');image.alt='Buono originale';image.src=checkoutFileUrl; image.style.width=Math.round(zoom*100)+'%';
@@ -1749,12 +1770,13 @@ body:not(.assistance-mode) #chatArea .quick-grid:has(.checkout-merchant) .checko
 #barcodeModal .checkout-file-controls>div{display:flex;justify-content:center;align-items:center}
 #barcodeModal #checkoutViewFile{width:52px;height:44px;border:2px solid #604500;border-radius:8px;background:#facc15;color:#211a00;font-family:inherit;font-size:12px;line-height:1.05;font-weight:900}
 #barcodeModal #checkoutViewFile:disabled{opacity:.45}
-#checkoutOriginal{width:100%;height:100%;height:100dvh;max-width:none;max-height:none;margin:0;padding:0;border:0;background:#fff;color:#111;overflow:auto}
+#checkoutOriginal{width:100%;height:100%;height:100dvh;max-width:none;max-height:none;margin:0;padding:0;border:0;background:#fff;color:#111;overflow:hidden}
+#checkoutOriginal[open]{display:flex;flex-direction:column}
 #checkoutOriginal::backdrop{background:#111}
 #checkoutOriginal header{padding:4px 8px;position:sticky;top:0;background:white;display:flex;justify-content:space-between;align-items:center;gap:10px;z-index:1}
 #checkoutOriginal header h2{font-size:16px;margin:0}
 #checkoutOriginal button{padding:8px;font:inherit}
-#checkoutFilePreview{overflow:auto;touch-action:pan-x pan-y}
+#checkoutFilePreview{flex:1 1 auto;min-height:0;min-width:0;overflow:auto;touch-action:pan-x pan-y;overflow-anchor:none;overscroll-behavior:contain}
 #checkoutFileStatus:empty,#checkoutFileOptions:empty{display:none}
-#checkoutFilePreview img,#checkoutFilePreview canvas{max-width:none;display:block;width:100%;height:auto;margin:0 auto 4px}
+#checkoutFilePreview img,#checkoutFilePreview canvas{max-width:none;display:block;width:100%;height:auto;margin:0}
 </style>

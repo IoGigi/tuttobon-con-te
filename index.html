@@ -1,4 +1,4 @@
-<!-- TUTTOBON CON TE V4.41: codice IP e zoom a due dita -->
+<!-- TUTTOBON CON TE V4.45: codice IP e zoom a due dita -->
 <!-- TUTTOBON CON TE V4.23 REV2 | Rimosso solo messaggio di conferma vocale in chat; versione visibile 4.23; play audio evidenziato via CSS. Logica invio invariata. -->
 <!-- TUTTOBON CON TE V4.23 REV1 — Solo fix bolla TB: nessuna conferma automatica dopo messaggio assistenza; conferme ordini e resto invariati. -->
 <!-- TUTTOBON CON TE V4.23 — Risposta vocale assistenza: rimossa soltanto la dicitura con microfono "Messaggio vocale dell’amministratore"; titolo, player audio, data e ora invariati. -->
@@ -336,7 +336,7 @@ body.tb-offline-mode .bottom-nav [data-nav]:disabled{cursor:not-allowed;}
 <body>
 <main class="app" aria-label="Assistente TUTTOBON CON TE">
   <header class="topbar" aria-label="Menu impostazioni">
-    <div class="tb-back-version-wrap"><button class="top-action tb-back-main" id="backToMainAppBtn" type="button" aria-label="Torna" title="Torna">Torna <span aria-hidden="true">→</span></button><span class="tb-app-version" aria-label="Versione app 4.41">V4.41</span></div>
+    <div class="tb-back-version-wrap"><button class="top-action tb-back-main" id="backToMainAppBtn" type="button" aria-label="Torna" title="Torna">Torna <span aria-hidden="true">→</span></button><span class="tb-app-version" aria-label="Versione app 4.45">V4.45</span></div>
     <span id="tbNetworkBadge" class="tb-network-badge" role="status" aria-live="polite" title="Stato della connessione"><i></i><span>Connessione da verificare</span></span>
     <button class="top-action refresh-app-btn" id="refreshAppBtn" aria-label="Aggiorna buoni e sito" title="Aggiorna buoni e sito">↻</button>
     <button class="top-action" id="menuBtn" aria-label="Apri impostazioni" title="Impostazioni">☰</button>
@@ -395,7 +395,6 @@ body.tb-offline-mode .bottom-nav [data-nav]:disabled{cursor:not-allowed;}
   <header><h2 id="checkoutOriginalTitle">Allegato originale</h2><button type="button" id="checkoutFileBack">Torna al buono</button></header>
   <div id="checkoutFileOptions"></div>
   <p id="checkoutFileStatus" role="status"></p>
-  <div id="checkoutFileZoom" hidden><button type="button" id="checkoutZoomOut" aria-label="Riduci">−</button> <output id="checkoutZoomLevel">100%</output> <button type="button" id="checkoutZoomIn" aria-label="Ingrandisci">+</button></div>
   <div id="checkoutFilePreview"></div>
 </dialog>
 
@@ -717,7 +716,7 @@ async function tbRealtimeSyncTick(){
  finally{tbRealtimeSyncBusy=false;}
 }
 function tbStartRealtimeSync(){if(tbRealtimeSyncTimer)clearInterval(tbRealtimeSyncTimer);tbRealtimeSyncTimer=setInterval(tbRealtimeSyncTick,2500);setTimeout(tbRealtimeSyncTick,350);}
-async function loadLiveData(){if(tbHandoffMode&&!tbHandoffAccepted)throw new Error('In attesa della verifica dell’account TUTTOBON.');if(!gwAuth?.currentUser)throw new Error('Accesso non attivo.');liveUser=gwAuth.currentUser;accountOnlineReady=false;updateOfflineControls();try{const test=await workerRequest('/api/auth-test');if(!test.success)throw new Error('Autenticazione Worker non riuscita.');const data=await workerRequest('/api/data');tbLastRemoteFingerprint=JSON.stringify(data?.state||{});liveState=tbApplyLocalExpiryRules(data?.state||{});liveCards=Array.isArray(liveState.cards)?liveState.cards:[];await tbRefreshMerchantColors();liveMode=true;updateExpiryWarningBadge();await tbSaveSnapshot(liveUser.uid,liveState);accountOnlineReady=true;tbStartRealtimeSync();setConnectionStatus(true,'Account collegato · '+(liveUser.email||'dati reali'));tbSetNetworkBadge();updateOfflineControls();}
+async function loadLiveData(){if(tbHandoffMode&&!tbHandoffAccepted)throw new Error('In attesa della verifica dell’account TUTTOBON.');if(!gwAuth?.currentUser)throw new Error('Accesso non attivo.');liveUser=gwAuth.currentUser;accountOnlineReady=false;updateOfflineControls();try{const test=await workerRequest('/api/auth-test');if(!test.success)throw new Error('Autenticazione Worker non riuscita.');const data=await workerRequest('/api/data');tbLastRemoteFingerprint=JSON.stringify(data?.state||{});liveState=tbApplyLocalExpiryRules(data?.state||{});liveCards=Array.isArray(liveState.cards)?liveState.cards:[];await tbRefreshMerchantColors();liveMode=true;updateExpiryWarningBadge();await tbSaveSnapshot(liveUser.uid,liveState);accountOnlineReady=true;tbPreloadOriginals(liveUser,liveCards);tbStartRealtimeSync();setConnectionStatus(true,'Account collegato · '+(liveUser.email||'dati reali'));tbSetNetworkBadge();updateOfflineControls();}
  catch(err){accountOnlineReady=false;const cached=await tbGetSnapshot(liveUser.uid);if(cached?.state){liveState=tbApplyLocalExpiryRules(cached.state);liveCards=Array.isArray(liveState.cards)?liveState.cards:[];liveMode=true;setConnectionStatus(false,'OFFLINE · dati salvati il '+new Date(cached.savedAt||Date.now()).toLocaleString('it-IT'));tbSetNetworkBadge();updateOfflineControls();return;}liveMode=false;setConnectionStatus(false,'Worker non raggiungibile · nessun dato offline salvato');tbSetNetworkBadge();updateOfflineControls();throw err;}}
 
 // V3.14: le risposte dell'amministratore vengono mostrate esclusivamente nella chat Assistenza.
@@ -1130,16 +1129,27 @@ const checkoutViewFile=document.getElementById('checkoutViewFile');
 const checkoutOriginal=document.getElementById('checkoutOriginal');
 const checkoutFileStatus=document.getElementById('checkoutFileStatus');
 const checkoutFilePreview=document.getElementById('checkoutFilePreview');
-const checkoutFileZoom=document.getElementById('checkoutFileZoom');
-let checkoutOriginalBlob=null,checkoutOriginalSelection=null,checkoutFileScale=1;
-function zoomCheckoutFile(delta){
-  const scale=Math.min(4,Math.max(1,checkoutFileScale+delta));
-  if(!checkoutOriginalBlob||scale===checkoutFileScale)return;
-  checkoutFileScale=scale;
-  void showCheckoutAttachment(checkoutOriginalSelection,checkoutOriginalBlob);
+let checkoutOriginalBlob=null,checkoutOriginalSelection=null,checkoutFileScale=1,checkoutFilePinch=null;
+function checkoutFileFingerDistance(touches){
+  return Math.hypot(touches[0].clientX-touches[1].clientX,touches[0].clientY-touches[1].clientY);
 }
-document.getElementById('checkoutZoomOut').onclick=()=>zoomCheckoutFile(-0.5);
-document.getElementById('checkoutZoomIn').onclick=()=>zoomCheckoutFile(0.5);
+checkoutFilePreview.addEventListener('touchstart',event=>{
+  if(event.touches.length!==2||!checkoutOriginalBlob)return;
+  const distance=checkoutFileFingerDistance(event.touches);
+  if(distance)checkoutFilePinch={distance,start:checkoutFileScale};
+},{passive:true});
+checkoutFilePreview.addEventListener('touchmove',event=>{
+  if(!checkoutFilePinch||event.touches.length!==2)return;
+  if(event.cancelable)event.preventDefault();
+  checkoutFileScale=Math.min(4,Math.max(1,checkoutFilePinch.start*checkoutFileFingerDistance(event.touches)/checkoutFilePinch.distance));
+  for(const page of checkoutFilePreview.children)page.style.width=Math.round(checkoutFileScale*100)+'%';
+},{passive:false});
+for(const type of ['touchend','touchcancel'])checkoutFilePreview.addEventListener(type,event=>{
+  if(!checkoutFilePinch||event.touches.length>=2)return;
+  const changed=Math.abs(checkoutFileScale-checkoutFilePinch.start)>0.01;
+  checkoutFilePinch=null;
+  if(changed&&checkoutOriginalBlob?.type==='application/pdf')void showCheckoutAttachment(checkoutOriginalSelection,checkoutOriginalBlob);
+},{passive:true});
 let checkoutFileUrl='',checkoutFileRequest=0,checkoutPdfReader=null;
 function checkoutAttachments(card){
   return ['', '2'].map((suffix,index)=>({slot:index+1,key:card?.['fileR2Key'+suffix],
@@ -1149,24 +1159,123 @@ function checkoutAttachments(card){
 function clearCheckoutFile(){
   checkoutFileRequest++;
   checkoutFilePreview.replaceChildren();
-  checkoutFileZoom.hidden=true;
+  checkoutFilePinch=null;
   if(checkoutFileUrl)URL.revokeObjectURL(checkoutFileUrl);
   checkoutFileUrl='';
 }
+let safePdfReader;
+const safePdfAssets=new URL('https://cdn.jsdelivr.net/npm/pdfjs-dist@6.5.438/');
+const safePdfBuild=new URL('legacy/build/',safePdfAssets);
 function checkoutLoadPdfReader(){
-  if(window.pdfjsLib)return Promise.resolve(window.pdfjsLib);
-  if(!checkoutPdfReader)checkoutPdfReader=new Promise((resolve,reject)=>{
-    const script=document.createElement('script');
-    script.src='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
-    script.onload=()=>{
-      if(!window.pdfjsLib){reject(new Error('Lettore PDF non disponibile'));return;}
-      window.pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
-      resolve(window.pdfjsLib);
-    };
-    script.onerror=()=>reject(new Error('Lettore PDF non disponibile'));
-    document.head.appendChild(script);
-  }).catch(error=>{checkoutPdfReader=null;throw error;});
-  return checkoutPdfReader;
+  if(!safePdfReader)safePdfReader=import(new URL('pdf.min.mjs',safePdfBuild).href).then(reader=>{
+    reader.GlobalWorkerOptions.workerSrc=new URL('pdf.worker.min.mjs',safePdfBuild).href;
+    return reader;
+  }).catch(error=>{safePdfReader=null;throw error;});
+  return safePdfReader;
+}
+const safePdfOptions={isEvalSupported:false,cMapPacked:true,cMapUrl:new URL('cmaps/',safePdfAssets).href,
+  standardFontDataUrl:new URL('standard_fonts/',safePdfAssets).href,wasmUrl:new URL('wasm/',safePdfAssets).href,
+  iccUrl:new URL('iccs/',safePdfAssets).href};
+const tbFileLimit=12,tbFileMaxBytes=8*1024*1024;
+let tbFileDbPromise,tbFileRun,tbFileEpoch=0;
+const tbFileInflight=new Map();
+function tbFileDb(){
+  if(!tbFileDbPromise)tbFileDbPromise=new Promise((resolve,reject)=>{
+    const req=indexedDB.open('tuttobon-originals-v1',1);
+    req.onupgradeneeded=()=>req.result.createObjectStore('entries');
+    req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);
+  }).catch(error=>{tbFileDbPromise=null;throw error;});
+  return tbFileDbPromise;
+}
+async function tbFileStore(mode,action){
+  const db=await tbFileDb();
+  return new Promise((resolve,reject)=>{
+    const tx=db.transaction('entries',mode);
+    const req=action(tx.objectStore('entries'));
+    tx.oncomplete=()=>resolve(req?.result);
+    tx.onabort=()=>reject(tx.error||new Error('Cache allegati non disponibile'));
+  });
+}
+async function tbFileKey(uid,epoch){
+  const id=[uid,'key'];
+  let key=await tbFileStore('readonly',store=>store.get(id));
+  if(key)return key;
+  key=await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt']);
+  await tbFileDb();
+  if(epoch!==tbFileEpoch||gwAuth?.currentUser?.uid!==uid)return null;
+  try{await tbFileStore('readwrite',store=>store.add(key,id));}
+  catch{return tbFileStore('readonly',store=>store.get(id));}
+  return key;
+}
+function tbFileAad(uid,key){return new TextEncoder().encode(JSON.stringify([uid,key]));}
+async function tbReadOriginal(uid,key){
+  try{
+    const [record,secret]=await Promise.all([
+      tbFileStore('readonly',store=>store.get([uid,'file',key])),
+      tbFileStore('readonly',store=>store.get([uid,'key']))
+    ]);
+    if(!record||!secret)return null;
+    const data=await crypto.subtle.decrypt({name:'AES-GCM',iv:record.iv,additionalData:tbFileAad(uid,key)},secret,record.data);
+    return new Blob([data],{type:record.type});
+  }catch{return null;}
+}
+async function tbForgetOriginals(uid){
+  tbFileEpoch++;
+  if(!uid)return;
+  try{await tbFileStore('readwrite',store=>store.delete(IDBKeyRange.bound([uid],[uid,[]])));}catch{}
+}
+async function tbFetchOriginal(user,key){
+  if(gwAuth?.currentUser?.uid!==user.uid)throw new Error('Account cambiato.');
+  const token=await user.getIdToken();
+  const response=await fetch(API_URL+'/api/image?key='+encodeURIComponent(key),{
+    headers:{Authorization:'Bearer '+token},cache:'no-store',signal:AbortSignal.timeout(20000)
+  });
+  if(!response.ok)throw new Error('Allegato originale non disponibile.');
+  return response.blob();
+}
+async function tbCacheOriginal(user,file){
+  const uid=user.uid,epoch=tbFileEpoch,id=JSON.stringify([uid,file.key,epoch]);
+  if(tbFileInflight.has(id))return tbFileInflight.get(id);
+  const pending=(async()=>{
+    const blob=await tbFetchOriginal(user,file.key);
+    if(!blob.size||blob.size>tbFileMaxBytes)return blob;
+    try{
+      const secret=await tbFileKey(uid,epoch);
+      if(!secret)return blob;
+      const iv=crypto.getRandomValues(new Uint8Array(12));
+      const data=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:tbFileAad(uid,file.key)},secret,await blob.arrayBuffer());
+      if(epoch===tbFileEpoch&&gwAuth?.currentUser?.uid===uid)
+        await tbFileStore('readwrite',store=>store.put({iv,data,type:blob.type},[uid,'file',file.key]));
+    }catch{}
+    return blob;
+  })();
+  tbFileInflight.set(id,pending);
+  try{return await pending;}finally{tbFileInflight.delete(id);}
+}
+function tbPreloadOriginals(user,cards){
+  if(!user||!navigator.onLine||tbFileRun)return;
+  const epoch=tbFileEpoch;
+  const files=[...new Map(cards.filter(card=>cardBalance(card)>0).flatMap(checkoutAttachments)
+    .filter(file=>file.key).map(file=>[file.key,file])).values()].slice(0,tbFileLimit);
+  const valid=()=>epoch===tbFileEpoch&&gwAuth?.currentUser?.uid===user.uid&&navigator.onLine;
+  const keep=new Set(files.map(file=>file.key));
+  tbFileRun=(async()=>{
+    await tbFileDb();
+    if(!valid())return;
+    await tbFileStore('readwrite',store=>{
+      const cursor=store.openKeyCursor(IDBKeyRange.bound([user.uid,'file'],[user.uid,'file',[]]));
+      cursor.onsuccess=()=>{const row=cursor.result;if(!row)return;if(!keep.has(row.primaryKey[2]))store.delete(row.primaryKey);row.continue();};
+    });
+    if(!valid())return;
+    if(files.some(file=>file.type==='application/pdf'||/\.pdf$/i.test(file.name||''))){
+      void checkoutLoadPdfReader().catch(()=>{});
+      void fetch(new URL('pdf.worker.min.mjs',safePdfBuild)).catch(()=>{});
+    }
+    for(const file of files){
+      if(!valid())return;
+      try{if(!await tbReadOriginal(user.uid,file.key)&&valid())await tbCacheOriginal(user,file);}catch{}
+    }
+  })().catch(()=>{}).finally(()=>{tbFileRun=null;});
 }
 async function showCheckoutAttachment(file,cachedBlob=null){
   if(!cachedBlob){checkoutOriginalBlob=null;checkoutOriginalSelection=null;checkoutFileScale=1;}
@@ -1178,13 +1287,11 @@ async function showCheckoutAttachment(file,cachedBlob=null){
   let pdf;
   try{
     if(!uid)throw new Error('Accedi a TUTTOBON per visualizzare il file.');
-    let blob=cachedBlob;
+    let blob=cachedBlob||(file.key?await tbReadOriginal(uid,file.key):null);
     if(!blob && file.key && navigator.onLine && gwAuth?.currentUser?.uid===uid){
       try{
-        const token=await gwAuth.currentUser.getIdToken();
-        const response=await fetch(API_URL+'/api/image?key='+encodeURIComponent(file.key),{headers:{Authorization:'Bearer '+token},cache:'no-store'});
-        if(!response.ok)throw new Error('Allegato originale non disponibile.');
-        blob=await response.blob();
+        const user=gwAuth.currentUser;
+        blob=await tbCacheOriginal(user,file);
       }catch(error){if(!file.data)throw error;}
     }
     if(!blob&&/^data:(application\/pdf|image\/[a-z0-9.+-]+);base64,/i.test(String(file.data||'')))blob=await (await fetch(file.data)).blob();
@@ -1194,12 +1301,10 @@ async function showCheckoutAttachment(file,cachedBlob=null){
     if(!/^image\//i.test(mime)&&mime!=='application/pdf')throw new Error('Formato allegato non visualizzabile.');
     checkoutFileUrl=URL.createObjectURL(blob);
     checkoutOriginalBlob=blob;checkoutOriginalSelection=file;
-    checkoutFileZoom.hidden=false;
-    document.getElementById('checkoutZoomLevel').textContent=Math.round(zoom*100)+'%';
     if(mime==='application/pdf'){
       const reader=await checkoutLoadPdfReader();
       if(!current())return;
-      pdf=await reader.getDocument({data:await blob.arrayBuffer()}).promise;
+      pdf=await reader.getDocument({data:await blob.arrayBuffer(),...safePdfOptions}).promise;
       for(let n=1;n<=pdf.numPages&&current();n++){
         const page=await pdf.getPage(n);
         if(!current())return;
@@ -1211,7 +1316,7 @@ async function showCheckoutAttachment(file,cachedBlob=null){
         canvas.width=Math.ceil(viewport.width);canvas.height=Math.ceil(viewport.height);canvas.style.width=Math.round(width)+'px';
         canvas.setAttribute('aria-label','Pagina '+n);
         checkoutFilePreview.appendChild(canvas);
-        await page.render({canvasContext:canvas.getContext('2d'),viewport}).promise;
+        await page.render({canvas,canvasContext:canvas.getContext('2d'),viewport}).promise;
       }
     }else{
       const image=document.createElement('img');image.alt='Buono originale';image.src=checkoutFileUrl; image.style.width=Math.round(zoom*100)+'%';
@@ -1296,9 +1401,9 @@ document.getElementById('authCancelBtn').addEventListener('click',closeAuthModal
 document.getElementById('authSubmitBtn').addEventListener('click',connectAccount);
 document.getElementById('authPassword').addEventListener('keydown',e=>{if(e.key==='Enter')connectAccount();});
 document.getElementById('authEmail').addEventListener('keydown',e=>{if(e.key==='Enter')document.getElementById('authPassword').focus();});
-document.getElementById('authDisconnectBtn').addEventListener('click',async()=>{try{await gwAuth?.signOut();}catch(e){}liveMode=false;liveUser=null;liveState=null;liveCards=[];setConnectionStatus(false);closeAuthModal();notify('Account scollegato.');runAction('home');});
+document.getElementById('authDisconnectBtn').addEventListener('click',async()=>{const uid=gwAuth?.currentUser?.uid||liveUser?.uid;await tbForgetOriginals(uid);try{await gwAuth?.signOut();}catch(e){}liveMode=false;liveUser=null;liveState=null;liveCards=[];setConnectionStatus(false);closeAuthModal();notify('Account scollegato.');runAction('home');});
 document.getElementById('authModal').addEventListener('click',e=>{if(e.target===e.currentTarget)closeAuthModal();});
-try{if(window.firebase){if(!firebase.apps||!firebase.apps.length)firebase.initializeApp(FIREBASE_CONFIG);gwAuth=firebase.auth();gwAuth.onAuthStateChanged(async user=>{tbAuthStateResolved=true;if(tbHandoffMode)return;if(!user){tbClearBackgroundAuth();accountOnlineReady=false;liveMode=false;liveUser=null;liveState=null;liveCards=[];updateOfflineControls();if(stage==='cassa_waiting'&&activeSection==='cassa'){setTimeout(()=>{if(stage==='cassa_waiting'&&activeSection==='cassa')activateSection('home',true);},900);}if(supportPollTimer)clearInterval(supportPollTimer);supportPollTimer=null;if(tbAccountBlockPollTimer)clearInterval(tbAccountBlockPollTimer);tbAccountBlockPollTimer=null;setConnectionStatus(false);return;}try{/* V4.10: nel percorso account diretto avvia il polling prima di attendere /api/account/status. Una verifica lenta o bloccata non deve impedire la richiesta /api/webapp/messages. */startSupportPolling();await tbPreloadSavedVouchers(user);if(navigator.onLine&&!(await tbCheckAccountStatus())){if(supportPollTimer)clearInterval(supportPollTimer);supportPollTimer=null;return;}await tbSaveBackgroundAuth(user);if(navigator.onLine){await tbSyncQueue();if(!(await tbPendingCount())&&!(await tbConflictCount()))await loadLiveData();else{accountOnlineReady=false;updateOfflineControls();}}tbStartAccountBlockMonitor();if(stage==='cassa_waiting'&&activeSection==='cassa'){stage='cassa';await startCheckoutFlow();}}catch(e){accountOnlineReady=false;tbCheckoutOfflineMode=true;updateOfflineControls();setConnectionStatus(false,'Account presente · cassa locale disponibile');document.getElementById('authMessage').textContent='⚠️ '+friendlyFirebaseError(e);}});}else{setConnectionStatus(false,'Firebase non disponibile · demo');}}catch(e){console.warn('Firebase init:',e);setConnectionStatus(false,'Firebase non disponibile · demo');}
+try{if(window.firebase){if(!firebase.apps||!firebase.apps.length)firebase.initializeApp(FIREBASE_CONFIG);gwAuth=firebase.auth();gwAuth.onAuthStateChanged(async user=>{tbAuthStateResolved=true;if(tbHandoffMode)return;if(!user){void tbForgetOriginals(liveUser?.uid);tbClearBackgroundAuth();accountOnlineReady=false;liveMode=false;liveUser=null;liveState=null;liveCards=[];updateOfflineControls();if(stage==='cassa_waiting'&&activeSection==='cassa'){setTimeout(()=>{if(stage==='cassa_waiting'&&activeSection==='cassa')activateSection('home',true);},900);}if(supportPollTimer)clearInterval(supportPollTimer);supportPollTimer=null;if(tbAccountBlockPollTimer)clearInterval(tbAccountBlockPollTimer);tbAccountBlockPollTimer=null;setConnectionStatus(false);return;}try{/* V4.10: nel percorso account diretto avvia il polling prima di attendere /api/account/status. Una verifica lenta o bloccata non deve impedire la richiesta /api/webapp/messages. */startSupportPolling();await tbPreloadSavedVouchers(user);if(navigator.onLine&&!(await tbCheckAccountStatus())){if(supportPollTimer)clearInterval(supportPollTimer);supportPollTimer=null;return;}await tbSaveBackgroundAuth(user);if(navigator.onLine){await tbSyncQueue();if(!(await tbPendingCount())&&!(await tbConflictCount()))await loadLiveData();else{accountOnlineReady=false;updateOfflineControls();}}tbStartAccountBlockMonitor();if(stage==='cassa_waiting'&&activeSection==='cassa'){stage='cassa';await startCheckoutFlow();}}catch(e){accountOnlineReady=false;tbCheckoutOfflineMode=true;updateOfflineControls();setConnectionStatus(false,'Account presente · cassa locale disponibile');document.getElementById('authMessage').textContent='⚠️ '+friendlyFirebaseError(e);}});}else{setConnectionStatus(false,'Firebase non disponibile · demo');}}catch(e){console.warn('Firebase init:',e);setConnectionStatus(false,'Firebase non disponibile · demo');}
 
 // Diagnostica non invasiva: rende visibili errori di avvio senza bloccare l'interfaccia.
 window.addEventListener('error',function(ev){console.error('Errore interfaccia TUTTOBON CON TE:',ev.message||ev.error||'errore sconosciuto');});
@@ -1644,11 +1749,12 @@ body:not(.assistance-mode) #chatArea .quick-grid:has(.checkout-merchant) .checko
 #barcodeModal .checkout-file-controls>div{display:flex;justify-content:center;align-items:center}
 #barcodeModal #checkoutViewFile{width:52px;height:44px;border:2px solid #604500;border-radius:8px;background:#facc15;color:#211a00;font-family:inherit;font-size:12px;line-height:1.05;font-weight:900}
 #barcodeModal #checkoutViewFile:disabled{opacity:.45}
-#checkoutOriginal{width:100%;height:100%;height:100dvh;max-width:none;max-height:none;margin:0;padding:10px;border:0;background:#fff;color:#111;overflow:auto}
+#checkoutOriginal{width:100%;height:100%;height:100dvh;max-width:none;max-height:none;margin:0;padding:0;border:0;background:#fff;color:#111;overflow:auto}
 #checkoutOriginal::backdrop{background:#111}
-#checkoutOriginal header{position:sticky;top:0;background:white;display:flex;justify-content:space-between;align-items:center;gap:10px;z-index:1}
-#checkoutOriginal header h2{font-size:18px}
+#checkoutOriginal header{padding:4px 8px;position:sticky;top:0;background:white;display:flex;justify-content:space-between;align-items:center;gap:10px;z-index:1}
+#checkoutOriginal header h2{font-size:16px;margin:0}
 #checkoutOriginal button{padding:8px;font:inherit}
-#checkoutFilePreview{overflow:auto}
-#checkoutFilePreview img,#checkoutFilePreview canvas{max-width:none;display:block;width:100%;height:auto;margin:8px auto}
+#checkoutFilePreview{overflow:auto;touch-action:pan-x pan-y}
+#checkoutFileStatus:empty,#checkoutFileOptions:empty{display:none}
+#checkoutFilePreview img,#checkoutFilePreview canvas{max-width:none;display:block;width:100%;height:auto;margin:0 auto 4px}
 </style>

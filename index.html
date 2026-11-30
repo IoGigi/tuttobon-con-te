@@ -1,4 +1,4 @@
-<!-- TUTTOBON CON TE V4.46: codice IP e zoom a due dita -->
+<!-- TUTTOBON CON TE V4.48: codice IP e zoom a due dita -->
 <!-- TUTTOBON CON TE V4.23 REV2 | Rimosso solo messaggio di conferma vocale in chat; versione visibile 4.23; play audio evidenziato via CSS. Logica invio invariata. -->
 <!-- TUTTOBON CON TE V4.23 REV1 — Solo fix bolla TB: nessuna conferma automatica dopo messaggio assistenza; conferme ordini e resto invariati. -->
 <!-- TUTTOBON CON TE V4.23 — Risposta vocale assistenza: rimossa soltanto la dicitura con microfono "Messaggio vocale dell’amministratore"; titolo, player audio, data e ora invariati. -->
@@ -336,7 +336,7 @@ body.tb-offline-mode .bottom-nav [data-nav]:disabled{cursor:not-allowed;}
 <body>
 <main class="app" aria-label="Assistente TUTTOBON CON TE">
   <header class="topbar" aria-label="Menu impostazioni">
-    <div class="tb-back-version-wrap"><button class="top-action tb-back-main" id="backToMainAppBtn" type="button" aria-label="Torna" title="Torna">Torna <span aria-hidden="true">→</span></button><span class="tb-app-version" aria-label="Versione app 4.46">V4.46</span></div>
+    <div class="tb-back-version-wrap"><button class="top-action tb-back-main" id="backToMainAppBtn" type="button" aria-label="Torna" title="Torna">Torna <span aria-hidden="true">→</span></button><span class="tb-app-version" aria-label="Versione app 4.48">V4.48</span></div>
     <span id="tbNetworkBadge" class="tb-network-badge" role="status" aria-live="polite" title="Stato della connessione"><i></i><span>Connessione da verificare</span></span>
     <button class="top-action refresh-app-btn" id="refreshAppBtn" aria-label="Aggiorna buoni e sito" title="Aggiorna buoni e sito">↻</button>
     <button class="top-action" id="menuBtn" aria-label="Apri impostazioni" title="Impostazioni">☰</button>
@@ -597,6 +597,7 @@ if(tbHandoffMode){
       if(!liveMode)notify('⚠️ Non ci sono ancora buoni offline salvati per questo account. Ricollegati a Internet per caricarli.');
       else notify('Account TUTTOBON verificato: la cassa mostra soltanto i buoni di questo cliente.');
       if(payload.idToken&&navigator.onLine){try{await tbRefreshMerchantColors();}catch(e){}}
+      tbResumeVoucherScreen();
     }catch(e){
       liveMode=false;liveUser=null;liveState=null;liveCards=[];updateOfflineControls();
       notify('⚠️ Impossibile aprire la cassa per l’account selezionato. Chiudi e riprova da TUTTOBON.');
@@ -716,7 +717,7 @@ async function tbRealtimeSyncTick(){
  finally{tbRealtimeSyncBusy=false;}
 }
 function tbStartRealtimeSync(){if(tbRealtimeSyncTimer)clearInterval(tbRealtimeSyncTimer);tbRealtimeSyncTimer=setInterval(tbRealtimeSyncTick,2500);setTimeout(tbRealtimeSyncTick,350);}
-async function loadLiveData(){if(tbHandoffMode&&!tbHandoffAccepted)throw new Error('In attesa della verifica dell’account TUTTOBON.');if(!gwAuth?.currentUser)throw new Error('Accesso non attivo.');liveUser=gwAuth.currentUser;accountOnlineReady=false;updateOfflineControls();try{const test=await workerRequest('/api/auth-test');if(!test.success)throw new Error('Autenticazione Worker non riuscita.');const data=await workerRequest('/api/data');tbLastRemoteFingerprint=JSON.stringify(data?.state||{});liveState=tbApplyLocalExpiryRules(data?.state||{});liveCards=Array.isArray(liveState.cards)?liveState.cards:[];await tbRefreshMerchantColors();liveMode=true;updateExpiryWarningBadge();await tbSaveSnapshot(liveUser.uid,liveState);accountOnlineReady=true;tbPreloadOriginals(liveUser,liveCards);tbStartRealtimeSync();setConnectionStatus(true,'Account collegato · '+(liveUser.email||'dati reali'));tbSetNetworkBadge();updateOfflineControls();}
+async function loadLiveData(){if(tbHandoffMode&&!tbHandoffAccepted)throw new Error('In attesa della verifica dell’account TUTTOBON.');if(!gwAuth?.currentUser)throw new Error('Accesso non attivo.');liveUser=gwAuth.currentUser;accountOnlineReady=false;updateOfflineControls();try{const test=await workerRequest('/api/auth-test');if(!test.success)throw new Error('Autenticazione Worker non riuscita.');const data=await workerRequest('/api/data');tbLastRemoteFingerprint=JSON.stringify(data?.state||{});liveState=tbApplyLocalExpiryRules(data?.state||{});liveCards=Array.isArray(liveState.cards)?liveState.cards:[];await tbRefreshMerchantColors();liveMode=true;updateExpiryWarningBadge();await tbSaveSnapshot(liveUser.uid,liveState);accountOnlineReady=true;tbPreloadOriginals(liveUser,liveCards);tbStartRealtimeSync();setConnectionStatus(true,'Account collegato · '+(liveUser.email||'dati reali'));tbSetNetworkBadge();updateOfflineControls();tbResumeVoucherScreen();}
  catch(err){accountOnlineReady=false;const cached=await tbGetSnapshot(liveUser.uid);if(cached?.state){liveState=tbApplyLocalExpiryRules(cached.state);liveCards=Array.isArray(liveState.cards)?liveState.cards:[];liveMode=true;setConnectionStatus(false,'OFFLINE · dati salvati il '+new Date(cached.savedAt||Date.now()).toLocaleString('it-IT'));tbSetNetworkBadge();updateOfflineControls();return;}liveMode=false;setConnectionStatus(false,'Worker non raggiungibile · nessun dato offline salvato');tbSetNetworkBadge();updateOfflineControls();throw err;}}
 
 // V3.14: le risposte dell'amministratore vengono mostrate esclusivamente nella chat Assistenza.
@@ -911,15 +912,39 @@ async function tbPreloadSavedVouchers(user){
  tbSetNetworkBadge();updateOfflineControls();
  return true;
 }
+function tbVoucherDataReady(){
+ return liveMode && (liveCards.length>0 || accountOnlineReady || !navigator.onLine);
+}
+function tbResumeVoucherScreen(){
+ if(activeSection==='cassa' && stage==='cassa_waiting' && tbVoucherDataReady())void startCheckoutFlow();
+ if(activeSection==='buoni' && stage==='buoni_waiting')showVoucherListWhenReady();
+}
+function showVoucherListWhenReady(){
+ if(activeSection!=='buoni')return;
+ if(tbVoucherDataReady()){
+   stage='buoni';chat.replaceChildren();showLiveMerchants('buoni');return;
+ }
+ stage='buoni_waiting';chat.replaceChildren();
+ if(tbAuthStateResolved && !tbHandoffMode && !gwAuth?.currentUser){
+   stage='buoni';bot('Collega il tuo account TUTTOBON per vedere i tuoi buoni.');
+   addInline([{label:'Collega account TUTTOBON',action:'connect',kind:'primary'}]);
+ }
+}
 async function startCheckoutFlow(){
+ stage='cassa_waiting';chat.replaceChildren();
+ if(!tbVoucherDataReady()){
+   const status=document.createElement('p');
+   status.className='date-pill';
+   status.setAttribute('role','status');
+   status.textContent='Attendi, caricamento dei buoni…';
+   chat.appendChild(status);
+ }
  tbCheckoutOfflineMode=tbNetworkQuality!=='online'||!accountOnlineReady;
  tbStartCheckoutNetworkMonitor();
- // Mai attendere la rete per aprire la cassa: usa prima lo snapshot locale per UID.
+ // Usa solo una copia già disponibile per il proprio account o attendi il Worker.
  if(!liveMode&&gwAuth?.currentUser)await tbPreloadSavedVouchers(gwAuth.currentUser);
- if(!liveMode){
-  bot('<p><strong>Buoni non ancora precaricati su questo dispositivo.</strong></p><p>Serve una prima sincronizzazione online prima di usare la cassa offline.</p>');
-  stage='cassa_waiting';return;
- }
+ if(activeSection!=='cassa'||stage!=='cassa_waiting'||!tbVoucherDataReady())return;
+ stage='cassa_shop';chat.replaceChildren();
  const checkoutGroups=new Map();liveCards.filter(c=>cardBalance(c)>0).forEach(c=>{const n=cardShop(c),key=canonicalShop(n);if(!checkoutGroups.has(key))checkoutGroups.set(key,n);});const shops=[...checkoutGroups.values()].sort((a,b)=>a.localeCompare(b,'it'));if(!shops.length){bot('Non risultano buoni con saldo disponibile nel tuo account.');addInline([{label:'Aggiorna buoni',action:'live_refresh',kind:'primary'},{label:'✖ Annulla',action:'home',kind:'cancel'}]);return;}stage='cassa_shop';bot('<p><strong>🛒 SONO ALLA CASSA</strong></p>'+(tbCheckoutOfflineMode?'<p><strong>🟠 MODALITÀ OFFLINE</strong>: rete debole o servizio non raggiungibile. Uso i buoni già salvati su questo telefono; la cassa non aspetterà il server.</p>':'<p>Connessione disponibile. Se la rete si interrompe, passerò automaticamente alla cassa offline.</p>')+'<p>Scegli l’esercente dove stai pagando.</p>');const actions=shops.map(n=>{const c=liveCards.find(x=>canonicalShop(cardShop(x))===canonicalShop(n)&&cardBalance(x)>0);return {icon:'',label:n,action:'checkout_shop_'+encodeURIComponent(n),merchantColor:merchantColor(n,c),merchant:true,wide:true};});actions.push({icon:'✖️',label:'✖ Annulla',action:'home',wide:true});addActions(actions);}
 function showCheckoutKeypad(){stage='cassa_amount';checkoutAmountDraft='';bot(`<p><strong>${escapeHtml(checkoutShop)}</strong></p><p>Inserisci l’importo da pagare.</p><div class="checkout-keypad"><div class="checkout-display" id="checkoutAmountDisplay">0,00 €</div><div class="checkout-keys">${['1','2','3','4','5','6','7','8','9',',','0','⌫'].map(k=>`<button type="button" class="checkout-key" data-key="${k}">${k}</button>`).join('')}</div><button type="button" class="action-btn primary" data-key="submit">Invio</button><button type="button" class="action-btn cancel" data-key="cancel">Torna all’inizio</button></div>`);}
 function updateCheckoutDisplay(){const el=document.getElementById('checkoutAmountDisplay');if(!el)return;let raw=checkoutAmountDraft||'';if(!raw){el.textContent='0,00 €';return;}const parts=raw.split(',');const whole=parts[0]||'0';const decimals=parts.length>1?parts[1]:'';el.textContent=Number(whole).toLocaleString('it-IT')+(parts.length>1?','+decimals:'')+' €';}
@@ -1059,7 +1084,7 @@ function resetCheckoutConversation(){checkoutSubmitting=false;tbStopCheckoutNetw
 function runAction(action,label){if(action==='home'||action==='clear_buoni')checkoutSubmitting=false;if((action==='ordini'||action.startsWith('order_')||action==='send_web_order'||action==='retry_web_request')&&!tbCanUseOrderFeatures()){updateOfflineControls();if(action==='ordini'||action.startsWith('order_'))return;notify('Ordini disponibili solo con connessione e account TUTTOBON verificati.');return;}if(!tbCanUseOnlineFeatures()&&(action==='aiuto'||(action==='connect'&&!gwAuth?.currentUser))){notify('Questa funzione sarà disponibile quando la connessione all’account TUTTOBON sarà ripristinata. La cassa e i buoni salvati restano disponibili.');return;}if(action==='exit_assistance'){if(activeSection==='aiuto'){ensureAssistanceWelcome();sectionChats.aiuto=chat.innerHTML;}activateSection('home',true);return;}if(action==='clear_buoni'||action==='home'){tbStopCheckoutNetworkMonitor();tbCheckoutOfflineMode=false;if(activeSection==='cassa'||/^cassa_|^checkout_/.test(stage)||stage==='cassa_amount'||stage==='cassa_shop')resetCheckoutConversation();if(activeSection && !(activeSection==='aiuto' && action==='home')) {sectionChats[activeSection]='';}if(action==='clear_buoni')sectionChats.buoni='';pendingWebRequest=null;orderCart=[];orderSelectedMerchant=null;checkoutPlan=[];chat.innerHTML='';activateSection('home',true);return;}const targetSection=sectionForAction(action);if(targetSection&&targetSection!==activeSection){activateSection(targetSection,true);stage=targetSection;label='';}if(label)addMessage(label,true);if(action.startsWith('live_')){handleLiveAction(action);scrollLatest();return;}if(handleWorkflowAction(action)){scrollLatest();return;}switch(action){
 case 'home':activateSection('home',true);break;
 case 'cassa':stage='cassa';startCheckoutFlow();break;
-case 'buoni':stage='buoni';if(liveMode){showLiveMerchants('buoni');}else{bot('<p><strong>Ecco i tuoi buoni disponibili 🎟️</strong></p><p>Collega il tuo account TUTTOBON per caricare i buoni reali dal Worker e visualizzare i codici a barre.</p>');addInline([{label:'Collega account TUTTOBON',action:'connect',kind:'primary'},{label:'✖ Annulla',action:'home',kind:'cancel'}]);}break;
+case 'buoni':showVoucherListWhenReady();break;
 case 'scadenze':stage='scadenze';if(liveMode){renderLiveExpiry();}else{bot('<p><strong>Le tue scadenze 📅</strong></p><p>Collega il tuo account TUTTOBON per leggere le scadenze effettive dal Worker.</p>');addInline([{label:'Collega account TUTTOBON',action:'connect',kind:'primary'},{label:'✖ Annulla',action:'home',kind:'cancel'}]);}break;
 case 'ordini':stage='ordini';startGuidedOrderFlow();break;
 case 'aiuto':stage='aiuto';if(!sectionChats.aiuto){bot('<p><strong>Benvenuto nell’area assistenza <span class=\"welcome-brand\"><span class=\"tutto\">tutto</span><span class=\"bon\">bon</span></span></strong></p><p>Scrivi o manda un messaggio e verrai ricontattato appena possibile!</p>');if(chat.lastElementChild)chat.lastElementChild.classList.add('assistance-welcome');}sectionChats.aiuto=chat.innerHTML;saveSupportHistory(chat.innerHTML);break;
@@ -1424,7 +1449,7 @@ document.getElementById('authPassword').addEventListener('keydown',e=>{if(e.key=
 document.getElementById('authEmail').addEventListener('keydown',e=>{if(e.key==='Enter')document.getElementById('authPassword').focus();});
 document.getElementById('authDisconnectBtn').addEventListener('click',async()=>{const uid=gwAuth?.currentUser?.uid||liveUser?.uid;await tbForgetOriginals(uid);try{await gwAuth?.signOut();}catch(e){}liveMode=false;liveUser=null;liveState=null;liveCards=[];setConnectionStatus(false);closeAuthModal();notify('Account scollegato.');runAction('home');});
 document.getElementById('authModal').addEventListener('click',e=>{if(e.target===e.currentTarget)closeAuthModal();});
-try{if(window.firebase){if(!firebase.apps||!firebase.apps.length)firebase.initializeApp(FIREBASE_CONFIG);gwAuth=firebase.auth();gwAuth.onAuthStateChanged(async user=>{tbAuthStateResolved=true;if(tbHandoffMode)return;if(!user){void tbForgetOriginals(liveUser?.uid);tbClearBackgroundAuth();accountOnlineReady=false;liveMode=false;liveUser=null;liveState=null;liveCards=[];updateOfflineControls();if(stage==='cassa_waiting'&&activeSection==='cassa'){setTimeout(()=>{if(stage==='cassa_waiting'&&activeSection==='cassa')activateSection('home',true);},900);}if(supportPollTimer)clearInterval(supportPollTimer);supportPollTimer=null;if(tbAccountBlockPollTimer)clearInterval(tbAccountBlockPollTimer);tbAccountBlockPollTimer=null;setConnectionStatus(false);return;}try{/* V4.10: nel percorso account diretto avvia il polling prima di attendere /api/account/status. Una verifica lenta o bloccata non deve impedire la richiesta /api/webapp/messages. */startSupportPolling();await tbPreloadSavedVouchers(user);if(navigator.onLine&&!(await tbCheckAccountStatus())){if(supportPollTimer)clearInterval(supportPollTimer);supportPollTimer=null;return;}await tbSaveBackgroundAuth(user);if(navigator.onLine){await tbSyncQueue();if(!(await tbPendingCount())&&!(await tbConflictCount()))await loadLiveData();else{accountOnlineReady=false;updateOfflineControls();}}tbStartAccountBlockMonitor();if(stage==='cassa_waiting'&&activeSection==='cassa'){stage='cassa';await startCheckoutFlow();}}catch(e){accountOnlineReady=false;tbCheckoutOfflineMode=true;updateOfflineControls();setConnectionStatus(false,'Account presente · cassa locale disponibile');document.getElementById('authMessage').textContent='⚠️ '+friendlyFirebaseError(e);}});}else{setConnectionStatus(false,'Firebase non disponibile · demo');}}catch(e){console.warn('Firebase init:',e);setConnectionStatus(false,'Firebase non disponibile · demo');}
+try{if(window.firebase){if(!firebase.apps||!firebase.apps.length)firebase.initializeApp(FIREBASE_CONFIG);gwAuth=firebase.auth();gwAuth.onAuthStateChanged(async user=>{tbAuthStateResolved=true;if(tbHandoffMode)return;if(!user){void tbForgetOriginals(liveUser?.uid);tbClearBackgroundAuth();accountOnlineReady=false;liveMode=false;liveUser=null;liveState=null;liveCards=[];updateOfflineControls();tbResumeVoucherScreen();if(supportPollTimer)clearInterval(supportPollTimer);supportPollTimer=null;if(tbAccountBlockPollTimer)clearInterval(tbAccountBlockPollTimer);tbAccountBlockPollTimer=null;setConnectionStatus(false);return;}try{/* V4.10: nel percorso account diretto avvia il polling prima di attendere /api/account/status. Una verifica lenta o bloccata non deve impedire la richiesta /api/webapp/messages. */startSupportPolling();await tbPreloadSavedVouchers(user);if(navigator.onLine&&!(await tbCheckAccountStatus())){if(supportPollTimer)clearInterval(supportPollTimer);supportPollTimer=null;return;}await tbSaveBackgroundAuth(user);if(navigator.onLine){await tbSyncQueue();if(!(await tbPendingCount())&&!(await tbConflictCount()))await loadLiveData();else{accountOnlineReady=false;updateOfflineControls();}}tbStartAccountBlockMonitor();tbResumeVoucherScreen();}catch(e){accountOnlineReady=false;tbCheckoutOfflineMode=true;updateOfflineControls();setConnectionStatus(false,'Account presente · cassa locale disponibile');document.getElementById('authMessage').textContent='⚠️ '+friendlyFirebaseError(e);tbResumeVoucherScreen();}});}else{setConnectionStatus(false,'Firebase non disponibile · demo');}}catch(e){console.warn('Firebase init:',e);setConnectionStatus(false,'Firebase non disponibile · demo');}
 
 // Diagnostica non invasiva: rende visibili errori di avvio senza bloccare l'interfaccia.
 window.addEventListener('error',function(ev){console.error('Errore interfaccia TUTTOBON CON TE:',ev.message||ev.error||'errore sconosciuto');});
